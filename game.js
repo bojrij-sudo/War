@@ -6,7 +6,13 @@ const game = {
     player: { x: 400, y: 300, health: 100 },
     enemies: [],
     bullets: [],
-    running: true
+    running: false,
+    weapons: {
+        pistol: { name: 'Пистолет', damage: 30, ammo: 60 },
+        shotgun: { name: 'Дробовик', damage: 5 * 20, ammo: 60 },
+        rifle: { name: 'Автомат', damage: 35, ammo: 180 }
+    },
+    currentWeapon: 'pistol'
 };
 
 // Спавним пару тестовых врагов
@@ -18,18 +24,8 @@ for (let i = 0; i < 5; i++) {
     });
 }
 
-const keys = {};
-
-document.addEventListener('keydown', e => keys[e.key.toLowerCase()] = true);
-document.addEventListener('keyup', e => keys[e.key.toLowerCase()] = false);
-
 function update() {
-    const p = game.player;
-    const speed = 4;
-    if (keys['w']) p.y -= speed;
-    if (keys['s']) p.y += speed;
-    if (keys['a']) p.x -= speed;
-    if (keys['d']) p.x += speed;
+    // Пока не двигаемся и не стреляем
 }
 
 function draw() {
@@ -49,6 +45,11 @@ function draw() {
     ctx.fillStyle = '#ffffff';
     ctx.font = '16px Arial';
     ctx.fillText('HP: ' + game.player.health, 10, 20);
+
+    // Боезапас и оружие
+    document.getElementById('health').textContent = game.player.health;
+    document.getElementById('weapon').textContent = game.currentWeapon;
+    document.getElementById('ammo').textContent = game.weapons[game.currentWeapon].ammo + '/' + game.weapons[game.currentWeapon].ammoMax;
 }
 
 function loop() {
@@ -58,3 +59,11 @@ function loop() {
 }
 
 loop();
+
+// Обработчики клавиш
+document.addEventListener('keydown', e => {
+    switch (e.key.toLowerCase()) {
+        case 'w': game.player.y -= 20; break;
+        case 's': game.player.y += 20; break;
+        case 'a': game.player.x -= 20; break;
+        case 'd': game
