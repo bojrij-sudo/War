@@ -3,10 +3,9 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Штурм — 2D шутер</title>
+<title>Штурм 3D</title>
 <link rel="stylesheet" href="style.css">
 <script>
-/* Ловим любые ошибки скрипта и показываем их на экране */
 window.addEventListener('error', function (e) {
   var m = document.getElementById('msg');
   if (m) m.textContent = 'Ошибка: ' + (e.message || 'неизвестно');
@@ -15,9 +14,12 @@ window.addEventListener('error', function (e) {
 </head>
 <body>
 <canvas id="cv"></canvas>
+<div id="crosshair"></div>
 <div id="hud"></div>
-<div id="msg">Загрузка…</div>
+<div id="msg">Кликните по экрану, чтобы играть</div>
+<div id="hint">WASD — движение · мышь — прицел · ЛКМ — огонь · 1–5 — оружие · R — перезарядка · G — граната</div>
 <button id="btn">Играть снова</button>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script src="game.js"></script>
 </body>
 </html>
