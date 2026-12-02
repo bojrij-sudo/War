@@ -6,10 +6,16 @@
     <style>
         body { margin: 0; overflow: hidden; background-color: #2a2a2a; }
         #game-canvas { display: block; margin: 0 auto; background-color: #556b2f; }
+        #hud { position: absolute; top: 10px; left: 10px; background: rgba(255, 255, 255, 0.8); }
     </style>
 </head>
 <body>
     <canvas id="game-canvas" width="800" height="600"></canvas>
+    <div id="hud">
+        <p>Здоровье: <span id="health">100</span></p>
+        <p>Оружие: <span id="weapon">Пистолет</span></p>
+        <p>Боезапас: <span id="ammo">60/60</span></p>
+    </div>
     <script src="game.js"></script>
 </body>
 </html>
