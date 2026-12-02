@@ -2,16 +2,31 @@
 <html>
 <head>
     <title>2D Shooter Game</title>
-    <script src="game.js"></script>
     <style>
-        /* Стили для игры */
+        body {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            background-color: #f0f0f0;
+        }
+        #game-container {
+            width: 100%;
+            height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            background-color: #fff;
+        }
     </style>
 </head>
 <body>
-    <div id="game-container"></div>
-    <script>
-        const game = new Game();
-        game.start();
-    </script>
+    <div id="game-container">
+        <canvas id="game-canvas" width="800" height="600"></canvas>
+        <script src="game.js"></script>
+        <script>
+            const game = new Game();
+            game.start();
+        </script>
+    </div>
 </body>
 </html>
