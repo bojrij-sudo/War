@@ -3,10 +3,10 @@ const ctx = canvas.getContext('2d');
 
 // === ОРУЖИЕ ===
 const weaponsConfig = {
-    pistol:  { name: 'Пистолет',  damage: 30, ammo: 60,  maxAmmo: 60,  magSize: 10, reloadTime: 1000, fireRate: 300, spread: 0.02 },
-    smg:     { name: 'ПП',        damage: 25, ammo: 180, maxAmmo: 180, magSize: 30, reloadTime: 1200, fireRate: 100, spread: 0.08 },
-    shotgun: { name: 'Дробовик',  damage: 20, ammo: 60,  maxAmmo: 60,  magSize: 10, reloadTime: 1500, fireRate: 800, spread: 0.25, pellets: 5 },
-    rifle:   { name: 'Автомат',   damage: 35, ammo: 180, maxAmmo: 180, magSize: 30, reloadTime: 1300, fireRate: 150, spread: 0.06 }
+    pistol:  { name: 'Пистолет', damage: 30, ammo: 60,  magSize: 10, reloadTime: 1000, fireRate: 300, spread: 0.02 },
+    smg:     { name: 'ПП',       damage: 25, ammo: 180, magSize: 30, reloadTime: 1200, fireRate: 100, spread: 0.08 },
+    shotgun: { name: 'Дробовик', damage: 20, ammo: 60,  magSize: 10, reloadTime: 1500, fireRate: 800, spread: 0.25, pellets: 5 },
+    rifle:   { name: 'Автомат',  damage: 35, ammo: 180, magSize: 30, reloadTime: 1300, fireRate: 150, spread: 0.06 }
 };
 const weaponOrder = ['pistol', 'smg', 'shotgun', 'rifle'];
 
@@ -18,7 +18,7 @@ const game = {
     keys: {},
     mouse: { x: 0, y: 0 },
     currentWeapon: 'pistol',
-    mag: {},          // патроны в обойме для каждого оружия
+    mag: {},
     lastShotTime: 0,
     isReloading: false
 };
@@ -31,7 +31,8 @@ function init() {
             x: Math.random() * 1400 + 100,
             y: Math.random() * 1000 + 100,
             health: 100,
-            speed: 1 + Math.random() * 1.5
+            speed: 1 + Math.random() * 1.5,
+            angle: 0
         });
     }
     for (let i = 0; i < 3; i++) {
@@ -39,28 +40,31 @@ function init() {
             x: game.player.x + (Math.random() - 0.5) * 120,
             y: game.player.y + (Math.random() - 0.5) * 120,
             health: 100,
-            speed: 3.5
+            speed: 3.5,
+            angle: 0
         });
     }
+    game.mouse.x = canvas.width / 2 + 100;
+    game.mouse.y = canvas.height / 2;
 }
 
 // === УПРАВЛЕНИЕ ===
 document.addEventListener('keydown', e => {
-    game.keys[e.key.toLowerCase()] = true;
+    game.keys[e.code] = true;
     const num = parseInt(e.key);
     if (num >= 1 && num <= weaponOrder.length && !game.isReloading) {
         game.currentWeapon = weaponOrder[num - 1];
         updateHUD();
     }
-    if (e.key.toLowerCase() === 'r' && !game.isReloading) startReload();
+    if (e.code === 'KeyR' && !game.isReloading) startReload();
 });
-document.addEventListener('keyup', e => game.keys[e.key.toLowerCase()] = false);
+document.addEventListener('keyup', e => game.keys[e.code] = false);
 document.addEventListener('mousemove', e => {
     const rect = canvas.getBoundingClientRect();
     game.mouse.x = e.clientX - rect.left;
     game.mouse.y = e.clientY - rect.top;
 });
-canvas.addEventListener('mousedown', shoot);
+document.addEventListener('mousedown', shoot);
 
 function startReload() {
     const w = weaponsConfig[game.currentWeapon];
@@ -86,7 +90,6 @@ function shoot() {
     game.mag[key]--;
     game.lastShotTime = now;
 
-    // Мышь в координатах мира (с учётом камеры)
     const camX = canvas.width / 2 - game.player.x;
     const camY = canvas.height / 2 - game.player.y;
     const worldMx = game.mouse.x - camX;
@@ -102,28 +105,26 @@ function shoot() {
             vx: Math.cos(a) * 10,
             vy: Math.sin(a) * 10,
             damage: w.damage,
-            life: 80,
-            friendly: true
+            life: 80
         });
     }
     updateHUD();
 }
-
 // === ЛОГИКА ===
 function update() {
     const p = game.player;
-    if (game.keys['w']) p.y -= p.speed;
-    if (game.keys['s']) p.y += p.speed;
-    if (game.keys['a']) p.x -= p.speed;
-    if (game.keys['d']) p.x += p.speed;
+    if (game.keys['KeyW']) p.y -= p.speed;
+    if (game.keys['KeyS']) p.y += p.speed;
+    if (game.keys['KeyA']) p.x -= p.speed;
+    if (game.keys['KeyD']) p.x += p.speed;
     p.x = Math.max(20, Math.min(canvas.width - 20, p.x));
     p.y = Math.max(20, Math.min(canvas.height - 20, p.y));
 
-    // Враги идут к ближайшей цели (игрок или союзник)
     game.enemies.forEach(enemy => {
         if (enemy.health <= 0) return;
         const targets = [p, ...game.allies.filter(a => a.health > 0)];
-        let best = targets[0], bestD = Infinity;
+        let best = targets[0];
+        let bestD = Infinity;
         targets.forEach(t => {
             const d = (t.x - enemy.x) ** 2 + (t.y - enemy.y) ** 2;
             if (d < bestD) { bestD = d; best = t; }
@@ -132,15 +133,12 @@ function update() {
         enemy.x += Math.cos(a) * enemy.speed;
         enemy.y += Math.sin(a) * enemy.speed;
         enemy.angle = a;
-
-        // Враг бьёт вплотную
         if (bestD < 400) {
             best.health -= 0.5;
             if (best.health <= 0) updateHUD();
         }
     });
 
-    // Союзники держатся рядом с игроком
     game.allies.forEach(ally => {
         if (ally.health <= 0) return;
         const d = Math.hypot(ally.x - p.x, ally.y - p.y);
@@ -151,7 +149,6 @@ function update() {
         }
     });
 
-    // Пули
     for (let i = game.bullets.length - 1; i >= 0; i--) {
         const b = game.bullets[i];
         b.x += b.vx;
@@ -170,7 +167,6 @@ function update() {
             }
         }
     }
-    updateHUD();
 }
 
 // === ОТРИСОВКА ===
@@ -178,10 +174,8 @@ function drawSoldier(x, y, angle, bodyColor) {
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate(angle || 0);
-    // Ствол
     ctx.fillStyle = '#333';
     ctx.fillRect(8, -2, 14, 4);
-    // Тело
     ctx.fillStyle = bodyColor;
     ctx.beginPath();
     ctx.arc(0, 0, 10, 0, Math.PI * 2);
@@ -196,7 +190,6 @@ function draw() {
     const camX = canvas.width / 2 - game.player.x;
     const camY = canvas.height / 2 - game.player.y;
 
-    // Фон — шахматная трава
     const tile = 60;
     for (let tx = 0; tx < canvas.width; tx += tile) {
         for (let ty = 0; ty < canvas.height; ty += tile) {
@@ -205,38 +198,31 @@ function draw() {
         }
     }
 
-    // Враги
     game.enemies.forEach(e => {
         if (e.health <= 0) return;
         drawSoldier(e.x + camX, e.y + camY, e.angle, '#c0392b');
-        // Полоска здоровья
         ctx.fillStyle = '#000';
         ctx.fillRect(e.x + camX - 12, e.y + camY - 18, 24, 4);
         ctx.fillStyle = '#e74c3c';
         ctx.fillRect(e.x + camX - 12, e.y + camY - 18, 24 * (e.health / 100), 4);
     });
 
-    // Союзники
     game.allies.forEach(a => {
         if (a.health <= 0) return;
-        drawSoldier(a.x + camX, a.y + camY, a.angle || 0, '#2980b9');
+        drawSoldier(a.x + camX, a.y + camY, a.angle, '#2980b9');
     });
 
-    // Игрок
     const ma = Math.atan2(game.mouse.y - (game.player.y + camY), game.mouse.x - (game.player.x + camX));
     drawSoldier(game.player.x + camX, game.player.y + camY, ma, '#f1c40f');
 
-    // Пули
     ctx.fillStyle = '#ffe97a';
     game.bullets.forEach(b => ctx.fillRect(b.x + camX - 2, b.y + camY - 2, 4, 4));
 
-    // Прицел
     ctx.strokeStyle = '#fff';
     ctx.beginPath();
     ctx.arc(game.mouse.x, game.mouse.y, 8, 0, Math.PI * 2);
     ctx.stroke();
 
-    // Перезарядка
     if (game.isReloading) {
         ctx.fillStyle = '#fff';
         ctx.font = 'bold 18px Arial';
