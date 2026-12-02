@@ -1,216 +1,255 @@
 const canvas = document.getElementById('game-canvas');
 const ctx = canvas.getContext('2d');
 
-// === КОНФИГУРАЦИЯ ОРУЖИЯ ===
+// === ОРУЖИЕ ===
 const weaponsConfig = {
-    pistol: { name: 'Пистолет', damage: 30, ammo: 60, maxAmmo: 60, reloadTime: 1000, fireRate: 200, spread: 0 },
-    shotgun: { name: 'Дробовик', damage: 20, ammo: 60, maxAmmo: 60, reloadTime: 1500, fireRate: 800, spread: 0.2 }, // 5 дробинок
-    rifle: { name: 'Автомат', damage: 35, ammo: 180, maxAmmo: 180, reloadTime: 1200, fireRate: 150, spread: 0.05 }
+    pistol:  { name: 'Пистолет',  damage: 30, ammo: 60,  maxAmmo: 60,  magSize: 10, reloadTime: 1000, fireRate: 300, spread: 0.02 },
+    smg:     { name: 'ПП',        damage: 25, ammo: 180, maxAmmo: 180, magSize: 30, reloadTime: 1200, fireRate: 100, spread: 0.08 },
+    shotgun: { name: 'Дробовик',  damage: 20, ammo: 60,  maxAmmo: 60,  magSize: 10, reloadTime: 1500, fireRate: 800, spread: 0.25, pellets: 5 },
+    rifle:   { name: 'Автомат',   damage: 35, ammo: 180, maxAmmo: 180, magSize: 30, reloadTime: 1300, fireRate: 150, spread: 0.06 }
 };
+const weaponOrder = ['pistol', 'smg', 'shotgun', 'rifle'];
 
-// === СОСТОЯНИЕ ИГРЫ ===
 const game = {
-    player: { x: 800, y: 600, health: 100, speed: 4, width: 20, height: 20 },
-    enemies: ,
-    allies: ,
-    bullets: ,
+    player: { x: 800, y: 600, health: 100, speed: 4 },
+    enemies: [],
+    allies: [],
+    bullets: [],
     keys: {},
     mouse: { x: 0, y: 0 },
     currentWeapon: 'pistol',
+    mag: {},          // патроны в обойме для каждого оружия
     lastShotTime: 0,
-    isReloading: false,
-    score: 0
+    isReloading: false
 };
+weaponOrder.forEach(w => game.mag[w] = weaponsConfig[w].magSize);
 
 // === ИНИЦИАЛИЗАЦИЯ ===
 function init() {
-    // Создаем врагов
     for (let i = 0; i < 15; i++) {
         game.enemies.push({
-            x: Math.random() * canvas.width,
-            y: Math.random() * canvas.height,
+            x: Math.random() * 1400 + 100,
+            y: Math.random() * 1000 + 100,
             health: 100,
-            speed: 1.5 + Math.random() * 1.5,
-            width: 20,
-            height: 20
+            speed: 1 + Math.random() * 1.5
         });
     }
-
-    // Создаем союзников
     for (let i = 0; i < 3; i++) {
         game.allies.push({
-            x: game.player.x + (Math.random() - 0.5) * 100,
-            y: game.player.y + (Math.random() - 0.5) * 100,
+            x: game.player.x + (Math.random() - 0.5) * 120,
+            y: game.player.y + (Math.random() - 0.5) * 120,
             health: 100,
-            speed: 3,
-            target: null
+            speed: 3.5
         });
     }
 }
 
 // === УПРАВЛЕНИЕ ===
-document.addEventListener('keydown', e => game.keys[e.key.toLowerCase()] = true);
+document.addEventListener('keydown', e => {
+    game.keys[e.key.toLowerCase()] = true;
+    const num = parseInt(e.key);
+    if (num >= 1 && num <= weaponOrder.length && !game.isReloading) {
+        game.currentWeapon = weaponOrder[num - 1];
+        updateHUD();
+    }
+    if (e.key.toLowerCase() === 'r' && !game.isReloading) startReload();
+});
 document.addEventListener('keyup', e => game.keys[e.key.toLowerCase()] = false);
 document.addEventListener('mousemove', e => {
     const rect = canvas.getBoundingClientRect();
     game.mouse.x = e.clientX - rect.left;
     game.mouse.y = e.clientY - rect.top;
 });
-document.addEventListener('mousedown', shoot);
+canvas.addEventListener('mousedown', shoot);
+
+function startReload() {
+    const w = weaponsConfig[game.currentWeapon];
+    if (game.mag[game.currentWeapon] >= w.magSize || w.ammo <= 0) return;
+    game.isReloading = true;
+    setTimeout(() => {
+        const need = w.magSize - game.mag[game.currentWeapon];
+        const take = Math.min(need, w.ammo);
+        game.mag[game.currentWeapon] += take;
+        w.ammo -= take;
+        game.isReloading = false;
+        updateHUD();
+    }, w.reloadTime);
+}
 
 function shoot() {
     if (game.isReloading) return;
     const now = Date.now();
-    const weapon = weaponsConfig[game.currentWeapon];
-    
-    if (now - game.lastShotTime > weapon.fireRate && weapon.ammo > 0) {
-        const angle = Math.atan2(game.mouse.y - game.player.y, game.mouse.x - game.player.x);
-        const spread = (Math.random() - 0.5) * weapon.spread;
-        
-        // Логика для дробовика (множественные выстрелы)
-        const shots = game.currentWeapon === 'shotgun' ? 5 : 1;
-        
-        for(let i=0; i<shots; i++) {
-            const bulletAngle = angle + (Math.random() - 0.5) * 0.2 + spread;
-            game.bullets.push({
-                x: game.player.x,
-                y: game.player.y,
-                vx: Math.cos(bulletAngle) * 10,
-                vy: Math.sin(bulletAngle) * 10,
-                damage: weapon.damage,
-                life: 60
-            });
-        }
-        
-        weapon.ammo--;
-        game.lastShotTime = now;
-        updateHUD();
+    const key = game.currentWeapon;
+    const w = weaponsConfig[key];
+    if (now - game.lastShotTime < w.fireRate) return;
+    if (game.mag[key] <= 0) { startReload(); return; }
+    game.mag[key]--;
+    game.lastShotTime = now;
+
+    // Мышь в координатах мира (с учётом камеры)
+    const camX = canvas.width / 2 - game.player.x;
+    const camY = canvas.height / 2 - game.player.y;
+    const worldMx = game.mouse.x - camX;
+    const worldMy = game.mouse.y - camY;
+    const angle = Math.atan2(worldMy - game.player.y, worldMx - game.player.x);
+
+    const pellets = w.pellets || 1;
+    for (let i = 0; i < pellets; i++) {
+        const a = angle + (Math.random() - 0.5) * w.spread * 2;
+        game.bullets.push({
+            x: game.player.x,
+            y: game.player.y,
+            vx: Math.cos(a) * 10,
+            vy: Math.sin(a) * 10,
+            damage: w.damage,
+            life: 80,
+            friendly: true
+        });
     }
+    updateHUD();
 }
 
-// === ОБНОВЛЕНИЕ ЛОГИКИ ===
+// === ЛОГИКА ===
 function update() {
-    // Движение игрока
-    if (game.keys['w'] && game.player.y > 0) game.player.y -= game.player.speed;
-    if (game.keys['s'] && game.player.y < canvas.height) game.player.y += game.player.speed;
-    if (game.keys['a'] && game.player.x > 0) game.player.x -= game.player.speed;
-    if (game.keys['d'] && game.player.x < canvas.width) game.player.x += game.player.speed;
+    const p = game.player;
+    if (game.keys['w']) p.y -= p.speed;
+    if (game.keys['s']) p.y += p.speed;
+    if (game.keys['a']) p.x -= p.speed;
+    if (game.keys['d']) p.x += p.speed;
+    p.x = Math.max(20, Math.min(canvas.width - 20, p.x));
+    p.y = Math.max(20, Math.min(canvas.height - 20, p.y));
 
-    // Движение врагов к игроку
+    // Враги идут к ближайшей цели (игрок или союзник)
     game.enemies.forEach(enemy => {
-        const angle = Math.atan2(game.player.y - enemy.y, game.player.x - enemy.x);
-        enemy.x += Math.cos(angle) * enemy.speed;
-        enemy.y += Math.sin(angle) * enemy.speed;
+        if (enemy.health <= 0) return;
+        const targets = [p, ...game.allies.filter(a => a.health > 0)];
+        let best = targets[0], bestD = Infinity;
+        targets.forEach(t => {
+            const d = (t.x - enemy.x) ** 2 + (t.y - enemy.y) ** 2;
+            if (d < bestD) { bestD = d; best = t; }
+        });
+        const a = Math.atan2(best.y - enemy.y, best.x - enemy.x);
+        enemy.x += Math.cos(a) * enemy.speed;
+        enemy.y += Math.sin(a) * enemy.speed;
+        enemy.angle = a;
+
+        // Враг бьёт вплотную
+        if (bestD < 400) {
+            best.health -= 0.5;
+            if (best.health <= 0) updateHUD();
+        }
     });
 
-    // Движение союзников
+    // Союзники держатся рядом с игроком
     game.allies.forEach(ally => {
         if (ally.health <= 0) return;
-        // Союзники следуют за игроком
-        const angle = Math.atan2(game.player.y - ally.y, game.player.x - ally.x);
-        ally.x += Math.cos(angle) * ally.speed;
-        ally.y += Math.sin(angle) * ally.speed;
+        const d = Math.hypot(ally.x - p.x, ally.y - p.y);
+        if (d > 120) {
+            const a = Math.atan2(p.y - ally.y, p.x - ally.x);
+            ally.x += Math.cos(a) * ally.speed;
+            ally.y += Math.sin(a) * ally.speed;
+        }
     });
 
-    // Обновление пуль
-    game.bullets.forEach((bullet, index) => {
-        bullet.x += bullet.vx;
-        bullet.y += bullet.vy;
-        bullet.life--;
-        
-        // Проверка столкновений с врагами
-        game.enemies.forEach((enemy, eIndex) => {
-            if (bullet.life <= 0) return;
-            const dx = bullet.x - enemy.x;
-            const dy = bullet.y - enemy.y;
-            if (dx*dx + dy*dy < 400) { // Радиус столкновения
-                enemy.health -= bullet.damage;
-                game.bullets.splice(index, 1);
-                if (enemy.health <= 0) {
-                    game.enemies.splice(eIndex, 1);
-                    game.score++;
-                }
+    // Пули
+    for (let i = game.bullets.length - 1; i >= 0; i--) {
+        const b = game.bullets[i];
+        b.x += b.vx;
+        b.y += b.vy;
+        b.life--;
+        if (b.life <= 0) { game.bullets.splice(i, 1); continue; }
+
+        for (let j = game.enemies.length - 1; j >= 0; j--) {
+            const e = game.enemies[j];
+            if (e.health <= 0) continue;
+            if ((b.x - e.x) ** 2 + (b.y - e.y) ** 2 < 400) {
+                e.health -= b.damage;
+                game.bullets.splice(i, 1);
+                if (e.health <= 0) game.enemies.splice(j, 1);
+                break;
             }
-        });
-
-        // Проверка столкновений с союзниками (чтобы не стрелять в своих)
-        game.allies.forEach((ally, aIndex) => {
-             if (bullet.life <= 0) return;
-             const dx = bullet.x - ally.x;
-             const dy = bullet.y - ally.y;
-             if (dx*dx + dy*dy < 400) {
-                 ally.health -= bullet.damage;
-                 game.bullets.splice(index, 1);
-                 if (ally.health <= 0) {
-                     game.allies.splice(aIndex, 1);
-                     updateHUD();
-                 }
-             }
-        });
-    });
+        }
+    }
+    updateHUD();
 }
 
 // === ОТРИСОВКА ===
-function draw() {
-    // Очистка экрана (камера центрируется на игроке, но рисуем статичный фон)
-    ctx.fillStyle = '#556b2f';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-    // Смещение камеры (чтобы игрок был в центре)
-    const camX = canvas.width / 2 - game.player.x;
-    const camY = canvas.height / 2 - game.player.y;
-
-    // Рисуем врагов
-    ctx.fillStyle = '#d94a4a';
-    game.enemies.forEach(enemy => {
-        ctx.save();
-        ctx.translate(enemy.x + camX, enemy.y + camY);
-        ctx.beginPath();
-        ctx.arc(0, 0, 10, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
-    });
-
-    // Рисуем союзников
-    ctx.fillStyle = '#4a90d9'; // Синий цвет
-    game.allies.forEach(ally => {
-        if (ally.health > 0) {
-            ctx.save();
-            ctx.translate(ally.x + camX, ally.y + camY);
-            ctx.beginPath();
-            ctx.arc(0, 0, 10, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.restore();
-        }
-    });
-
-    // Рисуем игрока
+function drawSoldier(x, y, angle, bodyColor) {
     ctx.save();
-    ctx.translate(game.player.x + camX, game.player.y + camY);
-    ctx.fillStyle = '#2a2a2a'; // Темный силуэт
+    ctx.translate(x, y);
+    ctx.rotate(angle || 0);
+    // Ствол
+    ctx.fillStyle = '#333';
+    ctx.fillRect(8, -2, 14, 4);
+    // Тело
+    ctx.fillStyle = bodyColor;
     ctx.beginPath();
     ctx.arc(0, 0, 10, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = '#fff';
+    ctx.strokeStyle = '#1a1a1a';
     ctx.lineWidth = 2;
     ctx.stroke();
     ctx.restore();
+}
 
-    // Рисуем пули
-    ctx.fillStyle = '#ffff00';
-    game.bullets.forEach(bullet => {
-        ctx.save();
-        ctx.translate(bullet.x + camX, bullet.y + camY);
-        ctx.fillRect(-2, -2, 4, 4);
-        ctx.restore();
+function draw() {
+    const camX = canvas.width / 2 - game.player.x;
+    const camY = canvas.height / 2 - game.player.y;
+
+    // Фон — шахматная трава
+    const tile = 60;
+    for (let tx = 0; tx < canvas.width; tx += tile) {
+        for (let ty = 0; ty < canvas.height; ty += tile) {
+            ctx.fillStyle = ((tx / tile + ty / tile) % 2 === 0) ? '#5a7a35' : '#55732f';
+            ctx.fillRect(tx, ty, tile, tile);
+        }
+    }
+
+    // Враги
+    game.enemies.forEach(e => {
+        if (e.health <= 0) return;
+        drawSoldier(e.x + camX, e.y + camY, e.angle, '#c0392b');
+        // Полоска здоровья
+        ctx.fillStyle = '#000';
+        ctx.fillRect(e.x + camX - 12, e.y + camY - 18, 24, 4);
+        ctx.fillStyle = '#e74c3c';
+        ctx.fillRect(e.x + camX - 12, e.y + camY - 18, 24 * (e.health / 100), 4);
     });
+
+    // Союзники
+    game.allies.forEach(a => {
+        if (a.health <= 0) return;
+        drawSoldier(a.x + camX, a.y + camY, a.angle || 0, '#2980b9');
+    });
+
+    // Игрок
+    const ma = Math.atan2(game.mouse.y - (game.player.y + camY), game.mouse.x - (game.player.x + camX));
+    drawSoldier(game.player.x + camX, game.player.y + camY, ma, '#f1c40f');
+
+    // Пули
+    ctx.fillStyle = '#ffe97a';
+    game.bullets.forEach(b => ctx.fillRect(b.x + camX - 2, b.y + camY - 2, 4, 4));
+
+    // Прицел
+    ctx.strokeStyle = '#fff';
+    ctx.beginPath();
+    ctx.arc(game.mouse.x, game.mouse.y, 8, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Перезарядка
+    if (game.isReloading) {
+        ctx.fillStyle = '#fff';
+        ctx.font = 'bold 18px Arial';
+        ctx.fillText('ПЕРЕЗАРЯДКА...', canvas.width / 2 - 70, 30);
+    }
 }
 
 function updateHUD() {
-    document.getElementById('health').textContent = game.player.health;
-    document.getElementById('weapon').textContent = weaponsConfig[game.currentWeapon].name;
-    const w = weaponsConfig[game.currentWeapon];
-    document.getElementById('ammo').textContent = `${w.ammo}/${w.maxAmmo}`;
+    const key = game.currentWeapon;
+    const w = weaponsConfig[key];
+    document.getElementById('health').textContent = Math.max(0, Math.ceil(game.player.health));
+    document.getElementById('weapon').textContent = w.name + ' [1-4]';
+    document.getElementById('ammo').textContent = game.mag[key] + ' / ' + w.ammo;
     document.getElementById('allies').textContent = game.allies.filter(a => a.health > 0).length;
 }
 
@@ -221,4 +260,5 @@ function loop() {
 }
 
 init();
+updateHUD();
 loop();
