@@ -1,30 +1,55 @@
 'use strict';
 
-/* ---------- ХОЛСТ ---------- */
+/* ---------- ХОЛСТ, СЦЕНА, КАМЕРА ---------- */
 var cv = document.getElementById('cv');
-var ctx = cv.getContext('2d');
-var W = 0, H = 0;
+var renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true });
+renderer.shadowMap.enabled = true;
+var scene = new THREE.Scene();
+scene.background = new THREE.Color(0x87a9d6);
+scene.fog = new THREE.Fog(0x87a9d6, 60, 160);
 
+var camera = new THREE.PerspectiveCamera(70, 1, 0.1, 500);
 function resize() {
-  W = cv.width = window.innerWidth;
-  H = cv.height = window.innerHeight;
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
 }
 resize();
 window.addEventListener('resize', resize);
 
+/* свет */
+scene.add(new THREE.HemisphereLight(0xdfeaff, 0x4a5a3a, 0.9));
+var sun = new THREE.DirectionalLight(0xffffff, 0.8);
+sun.position.set(30, 50, 20);
+sun.castShadow = true;
+sun.shadow.mapSize.set(1024, 1024);
+sun.shadow.camera.left = -80; sun.shadow.camera.right = 80;
+sun.shadow.camera.top = 80; sun.shadow.camera.bottom = -80;
+scene.add(sun);
+
+/* земля */
+var ARENA = 70; // половина стороны поля
+var ground = new THREE.Mesh(
+  new THREE.PlaneGeometry(ARENA * 2, ARENA * 2),
+  new THREE.MeshLambertMaterial({ color: 0x4a7c3a })
+);
+ground.rotation.x = -Math.PI / 2;
+ground.receiveShadow = true;
+scene.add(ground);
+
 /* ---------- ОРУЖИЕ ----------
-   rate — пауза между выстрелами (мс), mag — обойма, reserve — боезапас,
+   rate — пауза между выстрелами (сек), mag — обойма, reserve — боезапас,
    dmg — урон, spread — разброс, pellets — дробин за выстрел,
    splash — радиус взрыва, reload — время перезарядки (сек) */
 var WEAPONS = {
-  rifle:   { name: 'Автомат',    dmg: 14, rate: 110,  mag: 30, reserve: 150, spread: 0.09, spd: 14, pellets: 1, reload: 1.6, splash: 0,  range: 700 },
-  pistol:  { name: 'Пистолет',   dmg: 18, rate: 280,  mag: 12, reserve: 72,  spread: 0.05, spd: 13, pellets: 1, reload: 1.1, splash: 0,  range: 550 },
-  shotgun: { name: 'Дробовик',   dmg: 9,  rate: 800,  mag: 6,  reserve: 36,  spread: 0.28, spd: 12, pellets: 7, reload: 2.2, splash: 0,  range: 260 },
-  gl:      { name: 'Гранатомёт', dmg: 80, rate: 1400, mag: 1,  reserve: 12,  spread: 0.02, spd: 9,  pellets: 1, reload: 2.4, splash: 85, range: 600 },
-  grenade: { name: 'Граната',    dmg: 70, rate: 900,  mag: 3,  reserve: 6,   spread: 0.01, spd: 8,  pellets: 1, reload: 0,   splash: 95, range: 9999 }
+  rifle:   { name: 'Автомат',    dmg: 14, rate: 0.11, mag: 30, reserve: 150, spread: 0.05, spd: 70, pellets: 1, reload: 1.6, splash: 0,   range: 35 },
+  pistol:  { name: 'Пистолет',   dmg: 18, rate: 0.28, mag: 12, reserve: 72,  spread: 0.03, spd: 65, pellets: 1, reload: 1.1, splash: 0,   range: 28 },
+  shotgun: { name: 'Дробовик',   dmg: 9,  rate: 0.8,  mag: 6,  reserve: 36,  spread: 0.16, spd: 50, pellets: 7, reload: 2.2, splash: 0,   range: 13 },
+  gl:      { name: 'Гранатомёт', dmg: 80, rate: 1.4,  mag: 1,  reserve: 12,  spread: 0.01, spd: 30, pellets: 1, reload: 2.4, splash: 4.2, range: 30 },
+  grenade: { name: 'Граната',    dmg: 70, rate: 0.9,  mag: 3,  reserve: 6,   spread: 0.01, spd: 16, pellets: 1, reload: 0,   splash: 4.8, range: 9999 }
 };
 
-/* У ботов 1–2 оружия из этого списка */
 var BOT_LOADOUTS = [
   ['rifle'], ['rifle', 'pistol'], ['shotgun'],
   ['shotgun', 'pistol'], ['rifle', 'shotgun'], ['pistol']
@@ -32,68 +57,155 @@ var BOT_LOADOUTS = [
 
 /* ---------- СОСТОЯНИЕ ---------- */
 var units = [], bullets = [], nades = [], booms = [], walls = [];
-var mouse = { x: 0, y: 0, down: false };
-var keys = {};
-var player = null;
-var state = 'play';
-var timeStart = 0;
+var mouse = { down: false }, keys = {};
+var player = null, state = 'play', timeStart = 0;
+var yaw = 0; // куда смотрит игрок (рад)
 
 function makeWeapon(key) {
   var w = WEAPONS[key];
   return { key: key, ammo: w.mag, cool: 0, reloading: 0, nowReserve: w.reserve };
 }
 
-function soldier(x, y, team, slots, isPlayer) {
-  return {
-    type: 'soldier', x: x, y: y, r: 10,
+/* ---------- ПОСТРОЕНИЕ МОДЕЛЕЙ ---------- */
+function barGroup(width) { // полоска здоровья, всегда повёрнута к камере
+  var g = new THREE.Group();
+  var bg = new THREE.Mesh(new THREE.PlaneGeometry(width, 0.22),
+    new THREE.MeshBasicMaterial({ color: 0x000000 }));
+  var fill = new THREE.Mesh(new THREE.PlaneGeometry(width, 0.16),
+    new THREE.MeshBasicMaterial({ color: 0x33ff66 }));
+  fill.position.z = 0.01;
+  g.add(bg); g.add(fill);
+  g.userData.fill = fill;
+  return g;
+}
+
+function updateBar(u) {
+  var fill = u.bar.userData.fill, w = u.bar.children[0].geometry.parameters.width;
+  fill.scale.x = Math.max(0.01, u.hp / u.maxhp);
+  fill.position.x = -(w * (1 - u.hp / u.maxhp)) / 2;
+  fill.material.color.set(u.team === 0 ? 0x33ff66 : 0xff4444);
+}
+
+function soldier(x, z, team, slots, isPlayer) {
+  var u = {
+    type: 'soldier', x: x, z: z, r: 0.6, h: 1.8,
     hp: 100, maxhp: 100, team: team,
-    speed: isPlayer ? 4.2 : 2.6, aim: 0,
+    speed: isPlayer ? 8 : 5, aim: 0,
     weapons: slots.map(makeWeapon), wi: 0,
     nadesLeft: isPlayer ? 5 : 0,
     isPlayer: isPlayer,
-    aiT: Math.random() * 1500, dest: null
+    aiT: Math.random() * 1.5, dest: null
   };
+  var matBody = new THREE.MeshLambertMaterial({ color: team === 0 ? 0x3d6fb8 : 0xb83d3d });
+  var mesh = new THREE.Group();
+  var body = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.5, 1.15, 10), matBody);
+  body.position.y = 0.85;
+  var head = new THREE.Mesh(new THREE.SphereGeometry(0.32, 10, 8),
+    new THREE.MeshLambertMaterial({ color: isPlayer ? 0xf0c070 : (team === 0 ? 0x2c4f80 : 0x802c2c) }));
+  head.position.y = 1.6;
+  var gun = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, 0.9),
+    new THREE.MeshLambertMaterial({ color: 0x222222 }));
+  gun.position.set(0.3, 1.25, 0.5);
+  body.castShadow = head.castShadow = true;
+  mesh.add(body); mesh.add(head); mesh.add(gun);
+  u.mesh = mesh;
+  u.bar = barGroup(1.4);
+  scene.add(mesh); scene.add(u.bar);
+  return u;
 }
 
-function vehicle(x, y, kind, team) {
+function vehicle(x, z, kind, team) {
   var t;
   if (kind === 'tank') {
-    t = { r: 22, hp: 500, maxhp: 500, speed: 1.6, dmg: 90, rate: 1800, spd: 10, splash: 80, name: 'Танк' };
+    t = { r: 2.4, hp: 500, maxhp: 500, speed: 3, dmg: 90, rate: 1.8, spd: 40, splash: 5, name: 'Танк' };
   } else {
-    t = { r: 18, hp: 260, maxhp: 260, speed: 2.2, dmg: 16, rate: 200, spd: 13, splash: 0, name: 'БМП' };
+    t = { r: 1.9, hp: 260, maxhp: 260, speed: 4, dmg: 16, rate: 0.2, spd: 70, splash: 0, name: 'БМП' };
   }
-  t.type = 'vehicle'; t.kind = kind; t.x = x; t.y = y; t.team = team;
-  t.aim = 0; t.cool = 0; t.aiT = 0;
-  return t;
+  t.type = 'vehicle'; t.kind = kind; t.x = x; t.z = z; t.team = team;
+  t.aim = 0; t.cool = 0; t.aiT = 0; t.h = kind === 'tank' ? 2.6 : 2.2;
+
+  var col = team === 0 ? 0x3d6fb8 : 0xb83d3d;
+  var mesh = new THREE.Group();
+  var body = new THREE.Mesh(new THREE.BoxGeometry(3.4, 1.2, 5.2),
+    new THREE.MeshLambertMaterial({ color: col }));
+  body.position.y = 1.1; body.castShadow = true;
+  mesh.add(body);
+  if (kind === 'tank') {
+    var turret = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.3, 0.9, 12),
+      new THREE.MeshLambertMaterial({ color: col }));
+    turret.position.y = 2.1; turret.castShadow = true;
+    var barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 3, 8),
+      new THREE.MeshLambertMaterial({ color: 0x222222 }));
+    barrel.rotation.x = Math.PI / 2;
+    barrel.position.set(0, 2.1, 2.4);
+    mesh.add(turret); mesh.add(barrel);
+    t.turret = turret;
+  } else {
+    var cabin = new THREE.Mesh(new THREE.BoxGeometry(2.4, 1, 2),
+      new THREE.MeshLambertMaterial({ color: col }));
+    cabin.position.set(0, 2.1, -1); cabin.castShadow = true;
+    var mg = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 1.6, 8),
+      new THREE.MeshLambertMaterial({ color: 0x222222 }));
+    mg.rotation.x = Math.PI / 2;
+    mg.position.set(0, 2.4, 0.6);
+    mesh.add(cabin); mesh.add(mg);
+  }
+  u = t;
+  u.mesh = mesh;
+  u.bar = barGroup(2.6);
+  scene.add(mesh); scene.add(u.bar);
+  return u;
+}
+
+function wallBox(x, z, w, d, h) {
+  var m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d),
+    new THREE.MeshLambertMaterial({ color: 0x6b5a3e }));
+  m.position.set(x, h / 2, z);
+  m.castShadow = m.receiveShadow = true;
+  scene.add(m);
+  return { x: x - w / 2, z: z - d / 2, w: w, d: d };
+}
+
+/* ---------- СОЗДАНИЕ БОЯ ---------- */
+function clearWorld() {
+  units.forEach(function (u) { scene.remove(u.mesh); scene.remove(u.bar); });
+  bullets.forEach(function (b) { scene.remove(b.mesh); });
+  nades.forEach(function (n) { scene.remove(n.mesh); });
+  booms.forEach(function (b) { scene.remove(b.mesh); });
+  walls.forEach(function (w) { scene.remove(w.mesh); });
+  units = []; bullets = []; nades = []; booms = []; walls = [];
 }
 
 function newGame() {
-  units = []; bullets = []; nades = []; booms = []; walls = [];
+  clearWorld();
   state = 'play'; timeStart = performance.now();
-
-  player = soldier(W / 2, H * 0.8, 0, ['rifle', 'pistol', 'shotgun', 'gl', 'grenade'], true);
-  units.push(player);
-
-  var i;
-  for (i = 0; i < 3; i++) { // союзники
-    units.push(soldier(W * (0.3 + 0.2 * i), H * 0.85, 0, BOT_LOADOUTS[i % BOT_LOADOUTS.length], false));
-  }
-  for (i = 0; i < 9; i++) { // вражеские солдаты
-    units.push(soldier(100 + Math.random() * (W - 200), 80 + Math.random() * (H * 0.4), 1,
-      BOT_LOADOUTS[Math.floor(Math.random() * BOT_LOADOUTS.length)], false));
-  }
-  units.push(vehicle(W * 0.2, H * 0.15, 'tank', 1));
-  units.push(vehicle(W * 0.7, H * 0.2, 'tank', 1));
-  units.push(vehicle(W * 0.45, H * 0.3, 'bmp', 1));
-
-  for (i = 0; i < 8; i++) { // укрытия
-    walls.push({
-      x: Math.random() * (W - 140) + 70, y: Math.random() * (H - 260) + 140,
-      w: 40 + Math.random() * 70, h: 40 + Math.random() * 60
-    });
-  }
   document.getElementById('btn').style.display = 'none';
   document.getElementById('msg').textContent = '';
+
+  var i;
+  walls = [];
+  for (i = 0; i < 10; i++) {
+    var w = 3 + Math.random() * 5, d = 3 + Math.random() * 4;
+    walls.push(wallBox((Math.random() - 0.5) * (ARENA * 1.6), (Math.random() - 0.5) * (ARENA * 1.6), w, d, 1.6 + Math.random() * 1.4));
+  }
+  walls.forEach(function (w) { w.mesh = w; }); // заглушка, убирается ниже
+
+  // wallBox уже добавил мешы в сцену; для clearWorld храним их отдельно
+  walls.forEach(function (w, k) { /* мешы на месте */ });
+
+  player = soldier(0, 45, 0, ['rifle', 'pistol', 'shotgun', 'gl', 'grenade'], true);
+  units.push(player);
+
+  for (i = 0; i < 3; i++)
+    units.push(soldier(-20 + i * 20, 50, 0, BOT_LOADOUTS[i % BOT_LOADOUTS.length], false));
+
+  for (i = 0; i < 9; i++)
+    units.push(soldier(-50 + Math.random() * 100, -60 + Math.random() * 30, 1,
+      BOT_LOADOUTS[Math.floor(Math.random() * BOT_LOADOUTS.length)], false));
+
+  units.push(vehicle(-35, -45, 'tank', 1));
+  units.push(vehicle(35, -40, 'tank', 1));
+  units.push(vehicle(0, -25, 'bmp', 1));
 }
 
 /* ---------- ВВОД ---------- */
@@ -102,23 +214,33 @@ window.addEventListener('keydown', function (e) {
   if (state !== 'play' || !player) return;
   var map = { Digit1: 0, Digit2: 1, Digit3: 2, Digit4: 3, Digit5: 4 }[e.code];
   if (map !== undefined && map < player.weapons.length) {
-    player.wi = map; player.reloading = 0;
+    player.wi = map; player.weapons[map].reloading = 0;
   }
   if (e.code === 'KeyR') startReload(player);
   if (e.code === 'KeyG' && player.nadesLeft > 0) {
     player.nadesLeft--;
-    var d = Math.atan2(mouse.y - player.y, mouse.x - player.x);
-    nades.push({ x: player.x, y: player.y, vx: Math.cos(d) * 16, vy: Math.sin(d) * 16,
-      t: 1100, team: 0, dmg: 70, splash: 95 });
+    throwNade(player.x, player.z, yaw, 0);
   }
 });
 window.addEventListener('keyup', function (e) { keys[e.code] = false; });
-cv.addEventListener('mousemove', function (e) {
-  var r = cv.getBoundingClientRect();
-  mouse.x = e.clientX - r.left; mouse.y = e.clientY - r.top;
+
+cv.addEventListener('click', function () {
+  if (state === 'play') cv.requestPointerLock();
 });
-cv.addEventListener('mousedown', function () { mouse.down = true; });
-window.addEventListener('mouseup', function () { mouse.down = false; });
+document.addEventListener('pointerlockchange', function () {
+  var locked = document.pointerLockElement === cv;
+  document.getElementById('hint').style.opacity = locked ? 0 : 0.85;
+});
+document.addEventListener('mousemove', function (e) {
+  if (document.pointerLockElement === cv) {
+    yaw -= e.movementX * 0.0025;
+    // ограничиваем наклон прицела — игра на плоскости
+    if (yaw > Math.PI * 2) yaw -= Math.PI * 2;
+    if (yaw < 0) yaw += Math.PI * 2;
+  }
+});
+document.addEventListener('mousedown', function () { mouse.down = true; });
+document.addEventListener('mouseup', function () { mouse.down = false; });
 window.addEventListener('contextmenu', function (e) { e.preventDefault(); });
 document.getElementById('btn').addEventListener('click', function () { newGame(); });
 
@@ -126,47 +248,62 @@ document.getElementById('btn').addEventListener('click', function () { newGame()
 function startReload(u) {
   var w = u.weapons[u.wi], c = WEAPONS[w.key];
   if (w.reloading > 0 || w.ammo >= c.mag || w.nowReserve <= 0) return;
-  w.reloading = c.reload * 1000;
+  w.reloading = c.reload;
+}
+
+function throwNade(x, z, dir, team) {
+  var mesh = new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 6),
+    new THREE.MeshLambertMaterial({ color: 0x4a5a20 }));
+  mesh.position.set(x, 1.4, z);
+  scene.add(mesh);
+  nades.push({ x: x, z: z, y: 1.4, vx: Math.sin(dir) * 18, vz: Math.cos(dir) * 18,
+    vy: 6, t: 1.6, team: team, dmg: 70, splash: 4.8, mesh: mesh });
 }
 
 function fire(u) {
   var g = u.weapons[u.wi], c = WEAPONS[g.key];
   if (g.cool > 0 || g.reloading > 0 || g.ammo <= 0) return;
   g.cool = c.rate; g.ammo--;
-  if (g.key === 'grenade') { // метание гранаты: дуга и взрыв по таймеру
-    nades.push({ x: u.x, y: u.y, vx: Math.cos(u.aim) * c.spd * 2, vy: Math.sin(u.aim) * c.spd * 2,
-      t: 1100, team: u.team, dmg: c.dmg, splash: c.splash });
-    return;
-  }
+  if (g.key === 'grenade') { throwNade(u.x, u.z, u.aim, u.team); return; }
+  var y = u.type === 'vehicle' ? (u.kind === 'tank' ? 2.1 : 2.4) : 1.25;
   for (var p = 0; p < c.pellets; p++) {
     var a = u.aim + (Math.random() - 0.5) * c.spread * 2;
-    bullets.push({
-      x: u.x + Math.cos(u.aim) * (u.r + 6), y: u.y + Math.sin(u.aim) * (u.r + 6),
-      vx: Math.cos(a) * c.spd * 6, vy: Math.sin(a) * c.spd * 6,
-      team: u.team, dmg: c.dmg, splash: c.splash, life: c.range / (c.spd * 6)
-    });
+    var size = c.splash > 0 ? 0.28 : 0.1;
+    var mesh = new THREE.Mesh(new THREE.SphereGeometry(size, 6, 5),
+      new THREE.MeshBasicMaterial({ color: c.splash > 0 ? 0x90ff50 : 0xffd54a }));
+    mesh.position.set(u.x + Math.sin(u.aim) * u.r, y, u.z + Math.cos(u.aim) * u.r);
+    scene.add(mesh);
+    bullets.push({ x: mesh.position.x, z: mesh.position.z, y: y,
+      vx: Math.sin(a) * c.spd, vz: Math.cos(a) * c.spd,
+      team: u.team, dmg: c.dmg, splash: c.splash,
+      life: c.range / c.spd, mesh: mesh });
   }
   if (g.ammo <= 0) startReload(u);
 }
 
-function boom(x, y, dmg, splash, team) {
-  booms.push({ x: x, y: y, r: splash, t: 300, max: 300 });
+function boom(x, z, dmg, splash, team) {
+  var mesh = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 10),
+    new THREE.MeshBasicMaterial({ color: 0xff9040, transparent: true, opacity: 0.8 }));
+  mesh.position.set(x, 0.5, z);
+  scene.add(mesh);
+  booms.push({ x: x, z: z, t: 0.35, max: 0.35, r: splash, mesh: mesh });
   for (var i = 0; i < units.length; i++) {
-    var v = units[i], d = Math.hypot(v.x - x, v.y - y);
+    var v = units[i], d = Math.hypot(v.x - x, v.z - z);
     if (d < splash + v.r) hurt(v, dmg * (1 - d / (splash + v.r) * 0.6), team);
   }
   for (i = nades.length - 1; i >= 0; i--) {
-    if (Math.hypot(nades[i].x - x, nades[i].y - y) < splash) nades[i].t = 0;
+    var n = nades[i];
+    if (Math.hypot(n.x - x, n.z - z) < splash) { scene.remove(n.mesh); nades.splice(i, 1); }
   }
 }
 
 function hurt(v, dmg, fromTeam) {
   if (v.hp <= 0) return;
   v.hp -= dmg;
-  if (v.hp <= 0) { v.hp = 0; boom(v.x, v.y, 10, 30, fromTeam); }
+  if (v.hp <= 0) { v.hp = 0; scene.remove(v.mesh); scene.remove(v.bar); boom(v.x, v.z, 10, 1.6, fromTeam); }
 }
 
-function dist(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
+function dist(a, b) { return Math.hypot(a.x - b.x, a.z - b.z); }
 
 function nearest(u) {
   var best = null, bd = 1e9;
@@ -179,19 +316,19 @@ function nearest(u) {
   return best;
 }
 
-function hitWall(x, y) {
+function hitWall(x, z) {
   for (var i = 0; i < walls.length; i++) {
     var w = walls[i];
-    if (x > w.x && x < w.x + w.w && y > w.y && y < w.y + w.h) return true;
+    if (x > w.x && x < w.x + w.w && z > w.z && z < w.z + w.d) return true;
   }
   return false;
 }
 
-function moveUnit(u, dx, dy) {
-  if (!hitWall(u.x + dx, u.y)) u.x += dx;
-  if (!hitWall(u.x, u.y + dy)) u.y += dy;
-  u.x = Math.max(u.r, Math.min(W - u.r, u.x));
-  u.y = Math.max(u.r, Math.min(H - u.r, u.y));
+function moveUnit(u, dx, dz) {
+  if (!hitWall(u.x + dx, u.z)) u.x += dx;
+  if (!hitWall(u.x, u.z + dz)) u.z += dz;
+  u.x = Math.max(-ARENA + u.r, Math.min(ARENA - u.r, u.x));
+  u.z = Math.max(-ARENA + u.r, Math.min(ARENA - u.r, u.z));
 }
 
 function update(dt) {
@@ -199,13 +336,16 @@ function update(dt) {
 
   /* игрок */
   if (player.hp > 0) {
-    var dx = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0);
-    var dy = (keys.KeyS ? 1 : 0) - (keys.KeyW ? 1 : 0);
-    if (dx || dy) {
-      var l = Math.hypot(dx, dy);
-      moveUnit(player, dx / l * player.speed, dy / l * player.speed);
+    player.aim = yaw;
+    var fwdX = Math.sin(yaw), fwdZ = Math.cos(yaw);
+    var rightX = Math.cos(yaw), rightZ = -Math.sin(yaw);
+    var mx = (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0);
+    var my = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0);
+    if (mx || my) {
+      var dx = (fwdX * mx + rightX * my), dz = (fwdZ * mx + rightZ * my);
+      var l = Math.hypot(dx, dz);
+      moveUnit(player, dx / l * player.speed * dt, dz / l * player.speed * dt);
     }
-    player.aim = Math.atan2(mouse.y - player.y, mouse.x - player.x);
     if (mouse.down) fire(player);
   }
 
@@ -215,43 +355,31 @@ function update(dt) {
     if (u.isPlayer || u.hp <= 0) continue;
     var foe = nearest(u);
     if (!foe) continue;
-    var range = u.type === 'vehicle'
-      ? (u.kind === 'tank' ? 550 : 400)
-      : WEAPONS[u.weapons[u.wi].key].range * 0.85;
+    var range = u.type === 'vehicle' ? (u.kind === 'tank' ? 30 : 22) : WEAPONS[u.weapons[u.wi].key].range * 0.85;
     var d = dist(u, foe);
-    u.aim = Math.atan2(foe.y - u.y, foe.x - u.x);
+    u.aim = Math.atan2(foe.x - u.x, foe.z - u.z);
     u.aiT -= dt;
-    if (u.aiT <= 0) { // меняем направление манёвра
-      u.aiT = 800 + Math.random() * 1500;
+    if (u.aiT <= 0) {
+      u.aiT = 0.8 + Math.random() * 1.5;
       var a = Math.random() * Math.PI * 2;
-      u.dest = { x: u.x + Math.cos(a) * 160, y: u.y + Math.sin(a) * 160 };
+      u.dest = { x: u.x + Math.cos(a) * 12, z: u.z + Math.sin(a) * 12 };
     }
     if (d > range * 0.7) {
       var tx = (u.dest ? u.dest.x : foe.x) - u.x;
-      var ty = (u.dest ? u.dest.y : foe.y) - u.y;
-      var tl = Math.hypot(tx, ty) || 1;
-      moveUnit(u, tx / tl * u.speed, ty / tl * u.speed);
+      var tz = (u.dest ? u.dest.z : foe.z) - u.z;
+      var tl = Math.hypot(tx, tz) || 1;
+      moveUnit(u, tx / tl * u.speed * dt, tz / tl * u.speed * dt);
     }
     if (u.type === 'vehicle') {
       u.cool -= dt;
-      if (u.cool <= 0 && d < range) {
-        u.cool = u.rate;
-        var va = u.aim + (Math.random() - 0.5) * 0.12;
-        bullets.push({
-          x: u.x + Math.cos(u.aim) * (u.r + 10), y: u.y + Math.sin(u.aim) * (u.r + 10),
-          vx: Math.cos(va) * u.spd * 6, vy: Math.sin(va) * u.spd * 6,
-          team: u.team, dmg: u.dmg, splash: u.splash, life: range / (u.spd * 6)
-        });
-      }
-    } else if (d < range) {
-      fire(u);
-    }
+      if (u.cool <= 0 && d < range) { u.cool = u.rate; fire(u); }
+    } else if (d < range) fire(u);
   }
 
   /* перезарядка и кулдауны */
   for (i = 0; i < units.length; i++) {
     var su = units[i];
-    if (su.hp <= 0 || !su.weapons) continue;
+    if (su.hp <= 0) continue;
     for (var j = 0; j < su.weapons.length; j++) {
       var g = su.weapons[j];
       if (g.cool > 0) g.cool -= dt;
@@ -268,37 +396,48 @@ function update(dt) {
   /* пули */
   for (i = bullets.length - 1; i >= 0; i--) {
     var b = bullets[i];
-    b.x += b.vx * dt / 16.7; b.y += b.vy * dt / 16.7;
-    b.life -= dt / 16.7;
-    var dead = b.life <= 0 || b.x < 0 || b.x > W || b.y < 0 || b.y > H || hitWall(b.x, b.y);
+    b.x += b.vx * dt; b.z += b.vz * dt;
+    b.life -= dt;
+    var dead = b.life <= 0 || hitWall(b.x, b.z) ||
+      Math.abs(b.x) > ARENA || Math.abs(b.z) > ARENA;
     if (!dead) {
       for (var k = 0; k < units.length; k++) {
         var t2 = units[k];
         if (t2.team === b.team || t2.hp <= 0) continue;
-        if (Math.hypot(t2.x - b.x, t2.y - b.y) < t2.r + 2) { hurt(t2, b.dmg, b.team); dead = true; break; }
+        if (Math.hypot(t2.x - b.x, t2.z - b.z) < t2.r + 0.4 && b.y < t2.h + 1) {
+          hurt(t2, b.dmg, b.team); dead = true; break;
+        }
       }
     }
     if (dead) {
-      if (b.splash > 0) boom(b.x, b.y, b.dmg, b.splash, b.team);
+      if (b.splash > 0) boom(b.x, b.z, b.dmg, b.splash, b.team);
+      scene.remove(b.mesh);
       bullets.splice(i, 1);
-    }
+    } else b.mesh.position.set(b.x, b.y, b.z);
   }
 
   /* гранаты */
   for (i = nades.length - 1; i >= 0; i--) {
     var n = nades[i];
-    n.x += n.vx * dt / 16.7; n.y += n.vy * dt / 16.7;
-    n.vx *= 0.93; n.vy *= 0.93; n.t -= dt;
-    if (n.t <= 0 || hitWall(n.x, n.y)) {
-      boom(n.x, n.y, n.dmg, n.splash, n.team);
+    n.x += n.vx * dt; n.z += n.vz * dt;
+    n.y += n.vy * dt; n.vy -= 20 * dt;
+    n.vx *= 0.97; n.vz *= 0.97; n.t -= dt;
+    if (n.y <= 0.2) { n.y = 0.2; n.vx *= 0.7; n.vz *= 0.7; }
+    if (n.t <= 0 || hitWall(n.x, n.z)) {
+      boom(n.x, n.z, n.dmg, n.splash, n.team);
+      scene.remove(n.mesh);
       nades.splice(i, 1);
-    }
+    } else n.mesh.position.set(n.x, n.y, n.z);
   }
 
   /* взрывы */
   for (i = booms.length - 1; i >= 0; i--) {
-    booms[i].t -= dt;
-    if (booms[i].t <= 0) booms.splice(i, 1);
+    var bm = booms[i];
+    bm.t -= dt;
+    var k2 = 1 - bm.t / bm.max;
+    bm.mesh.scale.setScalar(1 + k2 * bm.r);
+    bm.mesh.material.opacity = 0.8 * (1 - k2);
+    if (bm.t <= 0) { scene.remove(bm.mesh); booms.splice(i, 1); }
   }
 
   /* итог раунда */
@@ -315,104 +454,51 @@ function update(dt) {
     state = 'lose';
     document.getElementById('msg').textContent = 'ВЫ ПОГИБЛИ';
   }
-  if (state !== 'play') document.getElementById('btn').style.display = 'block';
-}
-
-/* ---------- РИСОВАНИЕ ---------- */
-function drawSoldier(u) {
-  ctx.save();
-  ctx.translate(u.x, u.y); ctx.rotate(u.aim);
-  ctx.fillStyle = u.team === 0 ? '#4a90d9' : '#d94a4a';
-  ctx.beginPath(); ctx.arc(0, 0, u.r, 0, 7); ctx.fill();
-  ctx.fillStyle = u.isPlayer ? '#ffe08a' : '#222';
-  ctx.fillRect(4, -3, u.r + 7, 6);
-  ctx.restore();
-  if (u.isPlayer) {
-    ctx.strokeStyle = 'rgba(255,255,255,0.25)';
-    ctx.beginPath();
-    ctx.moveTo(u.x, u.y);
-    ctx.lineTo(u.x + Math.cos(u.aim) * 60, u.y + Math.sin(u.aim) * 60);
-    ctx.stroke();
+  if (state !== 'play') {
+    document.getElementById('btn').style.display = 'block';
+    if (document.pointerLockElement === cv) document.exitPointerLock();
   }
-  ctx.fillStyle = '#000';
-  ctx.fillRect(u.x - 12, u.y - u.r - 8, 24, 4);
-  ctx.fillStyle = u.team === 0 ? '#3f6' : '#f55';
-  ctx.fillRect(u.x - 12, u.y - u.r - 8, 24 * u.hp / u.maxhp, 4);
 }
 
-function drawVehicle(u) {
-  ctx.save();
-  ctx.translate(u.x, u.y); ctx.rotate(u.aim);
-  ctx.fillStyle = u.team === 0 ? '#3d6fb8' : '#b83d3d';
-  if (u.kind === 'tank') {
-    ctx.fillRect(-u.r, -u.r * 0.7, u.r * 2, u.r * 1.4);
-    ctx.fillStyle = '#222';
-    ctx.fillRect(0, -3, u.r + 16, 6);
-    ctx.fillStyle = '#333';
-    ctx.fillRect(-u.r - 2, -u.r * 0.8, 6, u.r * 1.6);
-    ctx.fillRect(u.r - 4, -u.r * 0.8, 6, u.r * 1.6);
-  } else {
-    ctx.fillRect(-u.r, -u.r * 0.55, u.r * 2, u.r * 1.1);
-    ctx.fillStyle = '#222';
-    ctx.fillRect(0, -2, u.r + 12, 4);
-  }
-  ctx.restore();
-  ctx.fillStyle = '#000';
-  ctx.fillRect(u.x - 16, u.y - u.r - 10, 32, 4);
-  ctx.fillStyle = u.team === 0 ? '#3f6' : '#f55';
-  ctx.fillRect(u.x - 16, u.y - u.r - 10, 32 * u.hp / u.maxhp, 4);
-}
-
-function draw() {
-  ctx.fillStyle = '#3d5a3d';
-  ctx.fillRect(0, 0, W, H);
-  ctx.strokeStyle = 'rgba(0,0,0,0.15)';
-  var x, y;
-  for (x = 0; x < W; x += 40) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
-  for (y = 0; y < H; y += 40) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
-  ctx.fillStyle = '#5a4a32';
-  for (var i = 0; i < walls.length; i++) ctx.fillRect(walls[i].x, walls[i].y, walls[i].w, walls[i].h);
-  for (i = 0; i < units.length; i++) {
+/* ---------- ОБНОВЛЕНИЕ МОДЕЛЕЙ И КАМЕРЫ ---------- */
+function syncMeshes() {
+  for (var i = 0; i < units.length; i++) {
     var u = units[i];
     if (u.hp <= 0) continue;
-    if (u.type === 'vehicle') drawVehicle(u); else drawSoldier(u);
+    u.mesh.position.set(u.x, 0, u.z);
+    u.mesh.rotation.y = u.aim;
+    if (u.turret) u.turret.rotation.y = u.aim - u.mesh.rotation.y;
+    u.bar.position.set(u.x, u.h + 0.9, u.z);
+    updateBar(u);
+    u.bar.lookAt(camera.position);
   }
-  ctx.fillStyle = '#ffd54a';
-  for (i = 0; i < bullets.length; i++) {
-    ctx.beginPath();
-    ctx.arc(bullets[i].x, bullets[i].y, bullets[i].splash > 0 ? 4 : 2, 0, 7);
-    ctx.fill();
-  }
-  ctx.fillStyle = '#7a5a2a';
-  for (i = 0; i < nades.length; i++) {
-    ctx.beginPath(); ctx.arc(nades[i].x, nades[i].y, 4, 0, 7); ctx.fill();
-  }
-  for (i = 0; i < booms.length; i++) {
-    var bm = booms[i];
-    ctx.globalAlpha = bm.t / bm.max;
-    ctx.fillStyle = '#ff9040';
-    ctx.beginPath();
-    ctx.arc(bm.x, bm.y, bm.r * (1 - bm.t / bm.max) + 10, 0, 7);
-    ctx.fill();
-  }
-  ctx.globalAlpha = 1;
-  if (player) {
-    var g = player.weapons[player.wi], c = WEAPONS[g.key];
-    var s = 'HP: ' + Math.max(0, Math.round(player.hp)) + '\n';
-    s += c.name + '  ' + g.ammo + '/' + c.mag + '  (запас: ' + g.nowReserve + ')\n';
-    s += 'Гранаты: ' + player.nadesLeft + '   Слот 1–5 — оружие, R — перезарядка, G — граната';
-    if (g.reloading > 0) s += '\nПЕРЕЗАРЯДКА...';
-    document.getElementById('hud').textContent = s;
-  }
+  /* камера за спиной игрока */
+  var px = player.x, pz = player.z;
+  var back = 9, up = 5;
+  camera.position.set(px - Math.sin(yaw) * back, up, pz - Math.cos(yaw) * back);
+  camera.lookAt(px + Math.sin(yaw) * 6, 1.4, pz + Math.cos(yaw) * 6);
+}
+
+/* ---------- HUD ---------- */
+function drawHud() {
+  if (!player) return;
+  var g = player.weapons[player.wi], c = WEAPONS[g.key];
+  var s = 'HP: ' + Math.max(0, Math.round(player.hp)) + '\n';
+  s += c.name + '  ' + g.ammo + '/' + c.mag + '  (запас: ' + g.nowReserve + ')\n';
+  s += 'Гранаты: ' + player.nadesLeft;
+  if (g.reloading > 0) s += '\nПЕРЕЗАРЯДКА...';
+  document.getElementById('hud').textContent = s;
 }
 
 /* ---------- ЦИКЛ ---------- */
 var last = performance.now();
 function loop(t) {
-  var dt = Math.min(50, t - last);
+  var dt = Math.min(0.05, (t - last) / 1000);
   last = t;
   update(dt);
-  draw();
+  syncMeshes();
+  drawHud();
+  renderer.render(scene, camera);
   requestAnimationFrame(loop);
 }
 newGame();
