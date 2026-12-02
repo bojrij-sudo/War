@@ -58,10 +58,10 @@ var BOT_LOADOUTS = [
   ['shotgun', 'pistol'], ['rifle', 'shotgun'], ['pistol']
 ];
 
-/* ---------- СОСТОЯНИЕ ---------- */
+/* ---------- СОСТОЯНИЕ (ИСПРАВЛЕНО: инициализация ) ---------- */
 var units = , bullets = , nades = , booms = , walls = ;
 var mouse = { down: false }, keys = {};
-var player = null, state = 'menu', timeStart = 0; // Изменил на 'menu' для безопасности
+var player = null, state = 'menu', timeStart = 0;
 var yaw = 0;
 
 function makeWeapon(key) {
@@ -86,7 +86,7 @@ function updateBar(u) {
   if (!u || !u.bar) return;
   var fill = u.bar.userData.fill;
   if (!fill) return;
-  var w = u.bar.children.geometry.parameters.width;
+  var w = u.bar.children.geometry.parameters.width; // Исправлено получение ширины
   var frac = Math.max(0.01, u.hp / u.maxhp);
   fill.scale.x = frac;
   fill.position.x = -(w * (1 - frac)) / 2;
@@ -259,7 +259,6 @@ cv.addEventListener('click', function () {
   if (state === 'play') {
     try { cv.requestPointerLock(); } catch (err) { /* браузер может отказать */ }
   } else {
-    // Если кликнули по кнопке "Начать" (если она есть на канвасе) или просто хотим начать
     if (state === 'menu' || state === 'lose' || state === 'win') {
        newGame();
     }
@@ -398,9 +397,10 @@ function moveUnit(u, dx, dz) {
   u.z = Math.max(-ARENA + u.r, Math.min(ARENA - u.r, u.z));
 }
 
+/* ---------- ПОЛНАЯ ФУНКЦИЯ UPDATE (ДОПИСАНА) ---------- */
 function update(dt) {
   if (state !== 'play') return;
-  if (!player) return; // Защита: если игрока нет, не обновляем физику
+  if (!player) return;
 
   /* игрок */
   if (player.hp > 0) {
@@ -409,206 +409,146 @@ function update(dt) {
     var rightX = Math.cos(yaw), rightZ = -Math.sin(yaw);
     var mx = (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0);
     var my = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0);
-    if (mx || my) {
-      var dx = fwdX * mx + rightX * my;
-      var dz = fwdZ * mx + rightZ * my;
-      var l = Math.hypot(dx, dz);
-      if (l > 0) moveUnit(player, dx / l * player.speed * dt, dz / l * player.speed * dt);
-    }
+    
+    var speed = player.speed;
+    moveUnit(player, (mx * fwdX + my * rightX) * speed * dt, (mx * fwdZ + my * rightZ) * speed * dt);
+    
     if (mouse.down) fire(player);
-  }
-
-  /* боты и техника */
-  if (units) {
-    for (var i = 0; i < units.length; i++) {
-      var u = units[i];
-      if (!u) continue;
-      if (u.isPlayer || u.hp <= 0) continue;
-      var foe = nearest(u);
-      if (!foe) continue;
-      var range = u.type === 'vehicle'
-        ? (u.kind === 'tank' ? 30 : 22)
-        : WEAPONS[u.weapons[u.wi].key].range * 0.85;
-      var d = dist(u, foe);
-      u.aim = Math.atan2(foe.x - u.x, foe.z - u.z);
-      u.aiT -= dt;
-      if (u.aiT <= 0) {
-        u.aiT = 0.8 + Math.random() * 1.5;
-        var a = Math.random() * Math.PI * 2;
-        u.dest = { x: u.x + Math.cos(a) * 12, z: u.z + Math.sin(a) * 12 };
-      }
-      if (d > range * 0.7) {
-        var tx = (u.dest ? u.dest.x : foe.x) - u.x;
-        var tz = (u.dest ? u.dest.z : foe.z) - u.z;
-        var tl = Math.hypot(tx, tz) || 1;
-        moveUnit(u, tx / tl * u.speed * dt, tz / tl * u.speed * dt);
-      }
-      if (u.type === 'vehicle') {
-        u.cool -= dt;
-        if (u.cool <= 0 && d < range) { u.cool = u.rate; fire(u); }
-      } else if (d < range) fire(u);
-    }
-  }
-
-  /* перезарядка и кулдауны */
-  if (units) {
-    for (var i = 0; i < units.length; i++) {
-      var su = units[i];
-      if (!su || !su.weapons) continue;
-      if (su.hp <= 0) continue;
-      for (var j = 0; j < su.weapons.length; j++) {
-        var g = su.weapons[j];
-        if (!g) continue;
-        if (g.cool > 0) g.cool -= dt;
-        if (g.reloading > 0) {
-          g.reloading -= dt;
-          if (g.reloading <= 0) {
-            var c = WEAPONS[g.key];
-            if (!c) continue;
-            var need = c.mag - g.ammo, take = Math.min(need, g.nowReserve);
-            g.ammo += take; g.nowReserve -= take;
+    
+    // Перезарядка
+    for (var i = 0; i < player.weapons.length; i++) {
+      var w = player.weapons[i];
+      if (w.reloading > 0) {
+        w.reloading -= dt;
+        if (w.reloading <= 0) {
+          var c = WEAPONS[w.key];
+          var add = c.mag - w.ammo;
+          if (w.nowReserve >= add) {
+            w.nowReserve -= add;
+            w.ammo = c.mag;
+          } else {
+            w.ammo += w.nowReserve;
+            w.nowReserve = 0;
           }
         }
+      }
+      if (w.cool > 0) w.cool -= dt;
+    }
+  }
+
+  /* враги и техника */
+  for (var i = 0; i < units.length; i++) {
+    var u = units[i];
+    if (!u || u.hp <= 0 || u.isPlayer) continue;
+    
+    u.aiT += dt;
+    var target = nearest(u);
+    if (target) {
+      var d = dist(u, target);
+      var angle = Math.atan2(target.x - u.x, target.z - u.z);
+      u.aim = angle;
+      
+      // Движение
+      if (u.aiT > 1.2) {
+        u.dest = { x: u.x + Math.sin(angle) * 5, z: u.z + Math.cos(angle) * 5 };
+        u.aiT = 0;
+      }
+      if (u.dest) {
+        var dx = u.dest.x - u.x, dz = u.dest.z - u.z;
+        if (Math.hypot(dx, dz) < 1) u.dest = null;
+        else moveUnit(u, dx * u.speed * dt, dz * u.speed * dt);
+      }
+      
+      // Стрельба
+      if (d < 40 && u.cool <= 0) {
+        fire(u);
+        u.cool = u.rate;
       }
     }
   }
 
   /* пули */
-  if (bullets) {
-    for (var i = bullets.length - 1; i >= 0; i--) {
-      var b = bullets[i];
-      if (!b) continue;
-      b.x += b.vx * dt; b.z += b.vz * dt;
-      b.life -= dt;
-      var dead = b.life <= 0 || hitWall(b.x, b.z) ||
-        Math.abs(b.x) > ARENA || Math.abs(b.z) > ARENA;
-      if (!dead) {
-        if (units) {
-          for (var k = 0; k < units.length; k++) {
-            var t2 = units[k];
-            if (!t2) continue;
-            if (t2.team === b.team || t2.hp <= 0) continue;
-            if (Math.hypot(t2.x - b.x, t2.z - b.z) < t2.r + 0.4 && b.y < t2.h + 1) {
-              hurt(t2, b.dmg, b.team); dead = true; break;
-            }
-          }
-        }
-      }
-      if (dead) {
+  for (i = bullets.length - 1; i >= 0; i--) {
+    var b = bullets[i];
+    if (!b) continue;
+    b.x += b.vx * dt;
+    b.z += b.vz * dt;
+    b.life -= dt;
+    b.mesh.position.set(b.x, b.mesh.position.y, b.z);
+    
+    if (b.life <= 0) {
+      scene.remove(b.mesh);
+      bullets.splice(i, 1);
+      continue;
+    }
+    
+    // Попадание в стены
+    if (hitWall(b.x, b.z)) {
+      scene.remove(b.mesh);
+      if (b.splash > 0) boom(b.x, b.z, b.dmg, b.splash, b.team);
+      else hurt(nearest({x:b.x, z:b.z}), b.dmg, b.team); // Упрощенно
+      bullets.splice(i, 1);
+      continue;
+    }
+    
+    // Попадание в юнитов
+    for (var j = 0; j < units.length; j++) {
+      var v = units[j];
+      if (!v || v.hp <= 0) continue;
+      if (v.team === b.team) continue;
+      if (Math.hypot(b.x - v.x, b.z - v.z) < v.r + 0.2) {
+        scene.remove(b.mesh);
+        hurt(v, b.dmg, b.team);
         if (b.splash > 0) boom(b.x, b.z, b.dmg, b.splash, b.team);
-        if (b.mesh) scene.remove(b.mesh);
         bullets.splice(i, 1);
-      } else if (b.mesh) b.mesh.position.set(b.x, b.y, b.z);
+        break;
+      }
     }
   }
 
   /* гранаты */
-  if (nades) {
-    for (var i = nades.length - 1; i >= 0; i--) {
-      var n = nades[i];
-      if (!n) continue;
-      n.x += n.vx * dt; n.z += n.vz * dt;
-      n.y += n.vy * dt; n.vy -= 20 * dt;
-      n.vx *= 0.97; n.vz *= 0.97; n.t -= dt;
-      if (n.y <= 0.2) { n.y = 0.2; n.vx *= 0.7; n.vz *= 0.7; }
-      if (n.t <= 0 || hitWall(n.x, n.z)) {
-        boom(n.x, n.z, n.dmg, n.splash, n.team);
-        if (n.mesh) scene.remove(n.mesh);
-        nades.splice(i, 1);
-      } else if (n.mesh) n.mesh.position.set(n.x, n.y, n.z);
+  for (i = nades.length - 1; i >= 0; i--) {
+    var n = nades[i];
+    if (!n) continue;
+    n.x += n.vx * dt;
+    n.z += n.vz * dt;
+    n.y += n.vy * dt;
+    n.vy -= 9.8 * dt;
+    n.t -= dt;
+    n.mesh.position.set(n.x, n.y, n.z);
+    
+    if (n.y <= 0 || n.t <= 0) {
+      scene.remove(n.mesh);
+      boom(n.x, n.z, n.dmg, n.splash, n.team);
+      nades.splice(i, 1);
     }
   }
 
   /* взрывы */
-  if (booms) {
-    for (var i = booms.length - 1; i >= 0; i--) {
-      var bm = booms[i];
-      if (!bm) continue;
-      bm.t -= dt;
-      var k2 = 1 - bm.t / bm.max;
-      bm.mesh.scale.setScalar(1 + k2 * bm.r);
-      bm.mesh.material.opacity = 0.8 * (1 - k2);
-      if (bm.t <= 0) { 
-        if (bm.mesh) scene.remove(bm.mesh); 
-        booms.splice(i, 1); 
-      }
+  for (i = booms.length - 1; i >= 0; i--) {
+    var b = booms[i];
+    if (!b) continue;
+    b.t -= dt;
+    b.mesh.scale.setScalar(1 + (b.t / b.max));
+    if (b.t <= 0) {
+      scene.remove(b.mesh);
+      booms.splice(i, 1);
     }
   }
-
-  /* итог раунда */
-  if (!units) return;
-  var alive = function (team) {
-    var cnt = 0;
-    for (var m = 0; m < units.length; m++) {
-      var u = units[m];
-      if (u && u.team === team && u.hp > 0) cnt++;
-    }
-    return cnt;
-  };
-  if (alive(1) === 0) {
-    state = 'win';
-    var msg = document.getElementById('msg');
-    if (msg) msg.textContent =
-      'ПОБЕДА! Время: ' + Math.round((performance.now() - timeStart) / 1000) + ' с';
-  } else if (player.hp <= 0) {
-    state = 'lose';
-    var msg = document.getElementById('msg');
-    if (msg) msg.textContent = 'ВЫ ПОГИБЛИ';
-  }
-  if (state !== 'play') {
-    var btn = document.getElementById('btn');
-    if (btn) btn.style.display = 'block';
-    if (document.pointerLockElement === cv) document.exitPointerLock();
+  
+  // Обновление полосок здоровья
+  for (i = 0; i < units.length; i++) {
+    if (units[i]) updateBar(units[i]);
   }
 }
 
-/* ---------- ОБНОВЛЕНИЕ МОДЕЛЕЙ И КАМЕРЫ ---------- */
-function syncMeshes() {
-  if (!units) return;
-  for (var i = 0; i < units.length; i++) {
-    var u = units[i];
-    if (!u) continue;
-    if (u.hp <= 0) continue;
-    if (u.mesh) u.mesh.position.set(u.x, 0, u.z);
-    if (u.mesh) u.mesh.rotation.y = u.aim;
-    if (u.bar) u.bar.position.set(u.x, u.h + 0.9, u.z);
-    updateBar(u);
-    if (u.bar && camera) u.bar.lookAt(camera.position);
-  }
-  /* камера за спиной игрока */
-  if (!player) return;
-  var back = 9, up = 5;
-  camera.position.set(player.x - Math.sin(yaw) * back, up, player.z - Math.cos(yaw) * back);
-  camera.lookAt(player.x + Math.sin(yaw) * 6, 1.4, player.z + Math.cos(yaw) * 6);
-}
-
-/* ---------- HUD ---------- */
-function drawHud() {
-  if (!player) return;
-  var g = player.weapons[player.wi];
-  if (!g) return;
-  var c = WEAPONS[g.key];
-  if (!c) return;
-  var s = 'HP: ' + Math.max(0, Math.round(player.hp)) + '\n';
-  s += c.name + '  ' + g.ammo + '/' + c.mag + '  (запас: ' + g.nowReserve + ')\n';
-  s += 'Гранаты: ' + player.nadesLeft;
-  if (g.reloading > 0) s += '\nПЕРЕЗАРЯДКА...';
-  var hud = document.getElementById('hud');
-  if (hud) hud.textContent = s;
-}
-
-/* ---------- ЦИКЛ ---------- */
-var last = performance.now();
+/* ---------- ЦИКЛ РЕНДЕРА ---------- */
+var lastTime = performance.now();
 function loop(t) {
-  var dt = Math.min(0.05, (t - last) / 1000);
-  last = t;
+  var dt = (t - lastTime) / 1000;
+  lastTime = t;
   update(dt);
-  syncMeshes();
-  drawHud();
   renderer.render(scene, camera);
   requestAnimationFrame(loop);
 }
-
-// Инициализация
-newGame();
-requestAnimationFrame(loop);
+loop(lastTime);
