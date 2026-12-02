@@ -4,18 +4,39 @@
     <meta charset="UTF-8">
     <title>2D Shooter Game</title>
     <style>
-        body { margin: 0; overflow: hidden; background-color: #2a2a2a; }
+        body { margin: 0; overflow: hidden; background-color: #2a2a2a; font-family: Arial, sans-serif; }
         #game-canvas { display: block; margin: 0 auto; background-color: #556b2f; }
-        #hud { position: absolute; top: 10px; left: 10px; background: rgba(255, 255, 255, 0.8); }
+        #hud {
+            position: absolute; top: 10px; left: 10px;
+            background: rgba(0, 0, 0, 0.7); color: white;
+            padding: 10px; border-radius: 5px;
+            pointer-events: none;
+        }
+        .hud-row { margin-bottom: 5px; font-size: 14px; }
+        .hud-label { color: #ccc; }
+        .hud-value { color: #fff; font-weight: bold; }
     </style>
 </head>
 <body>
-    <canvas id="game-canvas" width="800" height="600"></canvas>
     <div id="hud">
-        <p>Здоровье: <span id="health">100</span></p>
-        <p>Оружие: <span id="weapon">Пистолет</span></p>
-        <p>Боезапас: <span id="ammo">60/60</span></p>
+        <div class="hud-row">
+            <span class="hud-label">Здоровье:</span>
+            <span class="hud-value" id="health">100</span>
+        </div>
+        <div class="hud-row">
+            <span class="hud-label">Оружие:</span>
+            <span class="hud-value" id="weapon">Пистолет</span>
+        </div>
+        <div class="hud-row">
+            <span class="hud-label">Боезапас:</span>
+            <span class="hud-value" id="ammo">60/60</span>
+        </div>
+        <div class="hud-row">
+            <span class="hud-label">Союзники:</span>
+            <span class="hud-value" id="allies">3</span>
+        </div>
     </div>
+    <canvas id="game-canvas" width="1600" height="1200"></canvas>
     <script src="game.js"></script>
 </body>
 </html>
