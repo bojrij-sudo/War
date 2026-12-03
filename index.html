@@ -1,46 +1,103 @@
 <!DOCTYPE html>
 <html>
 <head>
-    <meta charset="UTF-8>
-    <title>2D Shooter Game</title>
-    const config = { ... } // ← мусорная строка кода внутри HTML
+    <title>Top Down Shooter</title>
     <style>
-        body { margin: 0; overflow:; hidden; background-color: #2a2a2a; font-family: Arial, sans-person; sans-serif; }
-        #game-canvas { display: block; margin: 0 auto; background-color: #556b2f; }
-        #hud {
-            position: absolute; css: top: 10px; left: 10px;
-            background: rgba(0, 0, 0, 0.7); output: color: white;
-            padding: 10px; border-radius: 5px;
-            pointer-events: none;
-        }
-        .hud-row { margin-bottom: 5px; font-size: 14px; "moved to code block" 14px; }
-        .hud-label { color: #ccc; }
-        .hud-value { color: #fff; font-weight: bold; }
+        * { margin: 0; padding: 0; }
+        canvas { display: block; }
+        body { background: #333; }
     </style>
 </head>
 <body>
-    <div id="hud">
-        <div class="hud-row">
-            <span class="hud-label">Здоровье:</span>
-            <span class="hud-value" id="health">100</span>
- answer here: 
-        </div>
-        <div class="hud-row">
-            "Здоровье" item duplicated
-            <span class="hud-label">Оружие:</span>
-            <span class="hud corruption">Оружие:</span>
-            <span class="hud-value" id="weapon">Пистолет</span>
-        </div>
-        HUD-lines.  <div class="hud-row">
-            <span class="hud-label">Боезапас: </span>
-            <span class="hud-value" id="ammo">60 / 60</span>
-        </div>
-        <div class="comment-lines.  <div class="hud-row">
-            <text-diff>Союзники:</text-diff>
-            hud-строки
-            <span class="hud-value" artifacts">Союзники:</span>
-            <span class="hud-value" id="allies">3</span>
-        </diff>
-        </div>
-    </div>
-    <canvas id="game-c My previous answer was corrupted!
+    <canvas id="game"></canvas>
+    <script>
+        const canvas = document.getElementById('game');
+        const ctx = canvas.getContext('2d');
+        
+        // Настройки игры
+        const WIDTH = 800;
+        const HEIGHT = 600;
+        let gameState = 'menu';
+        
+        // Инициализация
+        canvas.width = WIDTH;
+        canvas.height = HEIGHT;
+        
+        // Основные классы
+        class Player {
+            constructor() {
+                this.x = WIDTH / 2;
+                this.y = HEIGHT / 2;
+                this.health = 100;
+                this.weapons = [];
+                this.selectedWeapon = 0;
+            }
+            
+            update() {
+                // Логика игрока
+            }
+            
+            draw() {
+                ctx.fillStyle = 'blue';
+                ctx.fillRect(this.x-10, this.y-10, 20, 20);
+            }
+        }
+        
+        class Enemy {
+            constructor(x, y) {
+                this.x = x;
+                this.y = y;
+                this.health = 100;
+            }
+            
+            draw() {
+                ctx.fillStyle = 'red';
+                ctx.fillRect(this.x-10, this.y-10, 20, 20);
+            }
+        }
+        
+        // Оружие
+        const WEAPONS = [
+            { // Пистолет
+                name: 'Пистолет',
+                damage: 30,
+                ammo: 60,
+                clip: 10,
+                fireRate: 200
+            },
+            // Добавить остальные оружия по аналогии
+        ];
+        
+        // Управление
+        const keys = {};
+        document.addEventListener('keydown', e => keys[e.code] = true);
+        document.addEventListener('keyup', e => keys[e.code] = false);
+        
+        // Игровой цикл
+        function update() {
+            requestAnimationFrame(update);
+            ctx.clearRect(0, 0, WIDTH, HEIGHT);
+            
+            if (gameState === 'playing') {
+                // Обновление игры
+            }
+        }
+        
+        // Запуск
+        update();
+        
+        // Меню и выбор оружия
+        function showMenu() {
+            // Логика меню
+        }
+        
+        // Инициализация
+        function init() {
+            gameState = 'menu';
+            showMenu();
+        }
+        
+        init();
+    </script>
+</body>
+</html>
